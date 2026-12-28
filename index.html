@@ -843,13 +843,20 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     para(TXT.ciencia, 7.5, MUTED, 1.5);
     signatures(r.assin);
 
-    // rodapé
+    // rodapé (com "Relatório elaborado por", discreto, em todas as páginas)
+    const au = r.autor || {};
+    const autor = T(au.nome).trim() ? 'Relatório elaborado por: ' + [au.nome, au.cargo, au.registro].map(x => T(x).trim()).filter(Boolean).join('  ·  ') : '';
     const n = doc.getNumberOfPages();
     for (let i = 1; i <= n; i++) {
       doc.setPage(i);
-      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED);
-      doc.text('Controle interno de qualidade e segurança dos alimentos', L, 287, { baseline: 'top' });
-      doc.text('Página ' + i + ' de ' + n, L + CW, 287, { baseline: 'top', align: 'right' });
+      doc.setDrawColor(...BORDER); doc.setLineWidth(0.2); doc.line(L, 285.3, L + CW, 285.3);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(7.2); doc.setTextColor(...MUTED);
+      doc.text('Controle interno de qualidade e segurança dos alimentos', L, 286.6, { baseline: 'top' });
+      doc.text('Página ' + i + ' de ' + n, L + CW, 286.6, { baseline: 'top', align: 'right' });
+      if (autor) {
+        doc.setFontSize(6.8);
+        doc.text(doc.splitTextToSize(autor, CW)[0], L, 289.9, { baseline: 'top' });
+      }
     }
     return doc;
   }
@@ -920,6 +927,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       numero: String(n).padStart(3, '0') + '/' + year, data: today(), horaIni: nowTime(), horaFim: '', tipo: '',
       responsavel: resp, funcao: (last && last.funcao) || '', setores: [], setoresOutros: '', respSetores: '',
       cab: Object.assign({}, RV.CAB_PADRAO, (last && last.cab) || {}),
+      autor: Object.assign({ nome: resp, cargo: '', registro: '' }, (last && last.autor) || {}),
       ncs: [], reverFinalData: '', reverFinalHora: '', conferente: '', parecer: '',
       assin: { tec: { nome: resp, data: today() }, setor: { nome: '', data: today() }, sup: { nome: (last && last.assin && last.assin.sup && last.assin.sup.nome) || '', data: today() } }
     };
@@ -1024,6 +1032,14 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
           </div></div>
         </div>
         <p class="hint">Esse cabeçalho aparece no topo de todas as páginas do PDF. Ele é lembrado nos próximos relatórios.</p>
+      </div>
+      <div class="card"><h2>Relatório elaborado por</h2>
+        <div class="grid">
+          ${inp('Nome completo', 'autor.nome', 'text', 'Ex.: Wanderlayne Fagundes Pereira', 'full')}
+          ${inp('Cargo / formação', 'autor.cargo', 'text', 'Ex.: Nutricionista')}
+          ${inp('Conselho de classe e nº de registro', 'autor.registro', 'text', 'Ex.: CRN-9 nº 00000')}
+        </div>
+        <p class="hint">Aparece discretamente no rodapé de todas as páginas do PDF: <span class="autor-prev">${esc(autorTxt())}</span></p>
       </div>
       <div class="card"><h2>1. Identificação da verificação</h2>
         <div class="grid">
@@ -1266,10 +1282,15 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       set(t.dataset.k, t.value);
       const m = t.dataset.k.match(/^ncs\.(\d+)\.prazo$/); if (m) cur.ncs[+m[1]].prazoAuto = !t.value;
       save();
-      if (t.dataset.k.startsWith('cab.') || t.dataset.k === 'data') updCab();
+      if (/^(cab|autor)\./.test(t.dataset.k) || t.dataset.k === 'data') updCab();
     }
   });
+  function autorTxt() {
+    const a = cur.autor || {};
+    return a.nome ? 'Relatório elaborado por: ' + [a.nome, a.cargo, a.registro].filter(Boolean).join(' · ') : '(preencha o nome para aparecer)';
+  }
   function updCab() {
+    const ap = document.querySelector('.autor-prev'); if (ap) ap.textContent = autorTxt();
     const tt = document.querySelector('.cab-tit'), d = document.querySelector('.cab-dir'); if (!tt) return;
     tt.textContent = cur.cab.titulo || '';
     d.innerHTML = [cur.cab.linha1, cur.cab.linha2, cur.cab.linha3, fd(cur.data)].filter(Boolean).map(esc).join('<br>');
@@ -1313,7 +1334,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     const b = e.target.closest('[data-act]'); if (!b) return;
     const a = b.dataset.act, i = +b.dataset.i;
     if (a === 'new') { cur = newReport(); list.push(cur); tab = 'id'; openNC = -1; await save(true); render(); window.scrollTo(0, 0); }
-    if (a === 'open') { cur = list.find(r => r.id === b.dataset.id); if (!cur.cab) cur.cab = Object.assign({}, RV.CAB_PADRAO); tab = 'id'; openNC = -1; render(); window.scrollTo(0, 0); }
+    if (a === 'open') { cur = list.find(r => r.id === b.dataset.id); if (!cur.cab) cur.cab = Object.assign({}, RV.CAB_PADRAO); if (!cur.autor) cur.autor = { nome: cur.responsavel || '', cargo: '', registro: '' }; tab = 'id'; openNC = -1; render(); window.scrollTo(0, 0); }
     if (a === 'dup') {
       const src = list.find(r => r.id === b.dataset.id), c = JSON.parse(JSON.stringify(src)), n = newReport();
       Object.assign(c, { id: n.id, created: Date.now(), numero: n.numero, data: today() });
