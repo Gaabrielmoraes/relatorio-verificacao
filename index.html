@@ -544,9 +544,13 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   const RISK_FILL = { 'Crítico': [253, 231, 231], 'Alto': [255, 240, 222], 'Moderado': [255, 249, 218], 'Baixo': [232, 245, 233] };
   const PT = 0.3528;
 
+  // símbolos fora da fonte do PDF são trocados por equivalentes (nunca apagados em silêncio)
+  const SUBST = { '≤': '<=', '≥': '>=', '≠': '!=', '≈': '~', '→': '->', '←': '<-', '⇒': '=>', '✓': 'OK', '✔': 'OK', '✗': 'X', '✘': 'X',
+    '℃': '°C', '℉': '°F', '−': '-', '‐': '-', '‑': '-', '‒': '-', '′': "'", '″': '"', '‰': ' por mil', '€': 'EUR', '\u00A0': ' ', '\u2009': ' ', '\u202F': ' ' };
   function T(s) {
-    return String(s == null ? '' : s)
-      .replace(/\u2212/g, '-').replace(/\r/g, '').replace(/\t/g, ' ')
+    return String(s == null ? '' : s).normalize('NFC')
+      .replace(/[≤≥≠≈→←⇒✓✔✗✘℃℉−‐‑‒′″‰€\u00A0\u2009\u202F]/g, c => SUBST[c])
+      .replace(/\r/g, '').replace(/\t/g, ' ')
       .replace(/[^\n\x20-\x7E\xA0-\xFF\u2013\u2014\u2018\u2019\u201C\u201D\u2022\u2026]/g, '');
   }
   function fd(d) { if (!d) return ''; const p = String(d).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : d; }
@@ -911,9 +915,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     clearTimeout(saveT);
     const doIt = () => DB.put(cur).then(() => { const el = document.querySelector('.saved'); if (el) el.textContent = 'Salvo ' + nowTime(); })
       .catch(e => toast('Erro ao salvar: ' + e.message, 4000));
-    if (now) return doIt();
+    if (now) { saveT = null; return doIt(); }
     const el = document.querySelector('.saved'); if (el) el.textContent = 'Salvando…';
-    saveT = setTimeout(doIt, 500);
+    saveT = setTimeout(() => { saveT = null; doIt(); }, 500);
   }
 
   // ---------- modelos ----------
@@ -1025,7 +1029,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
           ${inp('Linha 1 (direita)', 'cab.linha1', 'text', 'Ex.: Verificação setor')}
           ${inp('Linha 2 (direita)', 'cab.linha2', 'text', 'Ex.: Restaurante')}
           ${inp('Linha 3 (direita)', 'cab.linha3', 'text', 'Ex.: Semanal')}
-          <div class="f"><span>Data <em>(usa a data da verificação)</em></span><input value="${esc(fd(cur.data))}" disabled></div>
+          <div class="f"><span>Data <em>(usa a data da verificação)</em></span><input class="cab-data" value="${esc(fd(cur.data))}" disabled></div>
           <div class="f full"><span>Logo</span><div class="row">
             <label class="btn sec" style="cursor:pointer">Trocar logo<input type="file" accept="image/*" data-logo="1" style="display:none"></label>
             ${cur.cab.logo ? `<button class="btn ghost" data-act="logopadrao">Voltar ao logo padrão</button>` : ''}
@@ -1283,6 +1287,14 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const m = t.dataset.k.match(/^ncs\.(\d+)\.prazo$/); if (m) cur.ncs[+m[1]].prazoAuto = !t.value;
       save();
       if (/^(cab|autor)\./.test(t.dataset.k) || t.dataset.k === 'data') updCab();
+      const mh = t.dataset.k.match(/^ncs\.(\d+)\.(data|hora)$/);
+      if (mh) {
+        const nc = cur.ncs[+mh[1]];
+        if (nc.risco && nc.prazoAuto) {
+          nc.prazo = suggestPrazo(nc);
+          const pi = document.querySelector('[data-k="ncs.' + mh[1] + '.prazo"]'); if (pi) pi.value = nc.prazo;
+        }
+      }
     }
   });
   function autorTxt() {
@@ -1294,6 +1306,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     const tt = document.querySelector('.cab-tit'), d = document.querySelector('.cab-dir'); if (!tt) return;
     tt.textContent = cur.cab.titulo || '';
     d.innerHTML = [cur.cab.linha1, cur.cab.linha2, cur.cab.linha3, fd(cur.data)].filter(Boolean).map(esc).join('<br>');
+    const cd = document.querySelector('.cab-data'); if (cd) cd.value = fd(cur.data);
   }
   document.addEventListener('change', async e => {
     const t = e.target;
@@ -1325,6 +1338,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       return;
     }
     if (t.dataset.re && t.dataset.k) {
+      set(t.dataset.k, t.value);
       const m = t.dataset.k.match(/^ncs\.(\d+)\.risco$/);
       if (m) { const nc = cur.ncs[+m[1]]; if (nc.prazoAuto || !nc.prazo) { nc.prazo = suggestPrazo(nc); nc.prazoAuto = true; } }
       save(); render();
@@ -1333,25 +1347,26 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   document.addEventListener('click', async e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const a = b.dataset.act, i = +b.dataset.i;
-    if (a === 'new') { cur = newReport(); list.push(cur); tab = 'id'; openNC = -1; await save(true); render(); window.scrollTo(0, 0); }
-    if (a === 'open') { cur = list.find(r => r.id === b.dataset.id); if (!cur.cab) cur.cab = Object.assign({}, RV.CAB_PADRAO); if (!cur.autor) cur.autor = { nome: cur.responsavel || '', cargo: '', registro: '' }; tab = 'id'; openNC = -1; render(); window.scrollTo(0, 0); }
+    if (a === 'new') { cur = newReport(); list.push(cur); tab = 'id'; openNC = -1; await save(true); history.pushState({ ed: 1 }, ''); render(); window.scrollTo(0, 0); }
+    if (a === 'open') { cur = list.find(r => r.id === b.dataset.id); if (!cur.cab) cur.cab = Object.assign({}, RV.CAB_PADRAO); if (!cur.autor) cur.autor = { nome: cur.responsavel || '', cargo: '', registro: '' }; tab = 'id'; openNC = -1; history.pushState({ ed: 1 }, ''); render(); window.scrollTo(0, 0); }
     if (a === 'dup') {
       const src = list.find(r => r.id === b.dataset.id), c = JSON.parse(JSON.stringify(src)), n = newReport();
-      Object.assign(c, { id: n.id, created: Date.now(), numero: n.numero, data: today() });
-      list.push(c); await DB.put(c); toast('Relatório duplicado como nº ' + c.numero); render();
+      Object.assign(c, { id: n.id, created: Date.now(), updated: Date.now(), numero: n.numero, data: today() });
+      Object.values(c.assin || {}).forEach(s => { delete s.img; s.data = today(); });
+      list.push(c); await DB.put(c); toast('Relatório duplicado como nº ' + c.numero + ' (sem as assinaturas).'); render();
     }
     if (a === 'del') {
       const r = list.find(x => x.id === b.dataset.id);
       if (!confirm('Excluir o relatório nº ' + (r.numero || '') + '? Isso não pode ser desfeito.')) return;
       await DB.del(r.id); list = list.filter(x => x.id !== r.id); render();
     }
-    if (a === 'home') { await save(true); cur = null; render(); window.scrollTo(0, 0); }
+    if (a === 'home') { if (history.state && history.state.ed) history.back(); else await goHome(); }
     if (a === 'tab') { tab = b.dataset.tab; render(); window.scrollTo(0, 0); }
     if (a === 'addnc') {
       cur.ncs.push(newNC()); openNC = cur.ncs.length - 1; tab = 'nc'; save(); render();
       const els = document.querySelectorAll('.nc'); els[els.length - 1].scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-    if (a === 'togglenc') { openNC = openNC === i ? -1 : i; render(); const el = document.querySelectorAll('.nc')[i]; if (el && openNC === i) el.scrollIntoView({ block: 'start' }); window.scrollBy(0, -100); }
+    if (a === 'togglenc') { openNC = openNC === i ? -1 : i; render(); const el = document.querySelectorAll('.nc')[i]; if (el && openNC === i) { el.scrollIntoView({ block: 'start' }); window.scrollBy(0, -100); } }
     if (a === 'dupnc') { const c = JSON.parse(JSON.stringify(cur.ncs[i])); c.fotoAntes = null; c.fotoDepois = null; c.fotoAntesDesc = ''; c.fotoDepoisDesc = ''; cur.ncs.splice(i + 1, 0, c); openNC = i + 1; save(); render(); toast('Ficha duplicada (sem as fotos).'); }
     if (a === 'upnc') { const [x] = cur.ncs.splice(i, 1); cur.ncs.splice(i - 1, 0, x); openNC = i - 1; save(); render(); }
     if (a === 'delnc') { if (!confirm('Excluir a ficha ' + pad2(i + 1) + '?')) return; cur.ncs.splice(i, 1); openNC = -1; save(); render(); }
@@ -1363,7 +1378,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       let out;
       try { await save(true); out = makePDF(); } catch (err) { toast('Erro ao gerar PDF: ' + err.message, 5000); console.error(err); return; }
       if (a === 'download') { download(out.blob, out.name); toast('PDF baixado: ' + out.name); }
-      if (a === 'preview') { const url = URL.createObjectURL(out.blob); const w = window.open(url, '_blank'); if (!w) location.href = url; }
+      if (a === 'preview') { const url = URL.createObjectURL(out.blob); const w = window.open(url, '_blank'); if (!w) toast('O navegador bloqueou a visualização. Use “Baixar PDF” ou “Compartilhar”.', 5000); }
       if (a === 'share') {
         const file = new File([out.blob], out.name, { type: 'application/pdf' });
         if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1373,6 +1388,18 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       }
     }
   });
+
+  async function goHome() {
+    document.querySelectorAll('.modal').forEach(m => m.remove());
+    if (cur) await save(true);
+    cur = null; render(); window.scrollTo(0, 0);
+  }
+  window.addEventListener('popstate', () => { if (cur) goHome(); });
+
+  // salva na hora se o app for minimizado/fechado (ex.: troca para o WhatsApp)
+  const flush = () => { if (cur && saveT) { clearTimeout(saveT); saveT = null; DB.put(cur).catch(() => {}); } };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
+  window.addEventListener('pagehide', flush);
 
   // ---------- início ----------
   // reserva: se o IndexedDB não responder, usa localStorage (menos espaço para fotos)
@@ -1385,7 +1412,17 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     del(id) { const o = this.read(); delete o[id]; return this.write(o); }
   };
   const timeout = ms => new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms));
-  Promise.race([DB.open(), timeout(2500)])
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { }
+  Promise.race([DB.open(), timeout(5000)])
+    .then(async () => {
+      // traz para o IndexedDB relatórios que tenham ficado no armazenamento reserva
+      const old = await LSDB.all();
+      if (old.length) {
+        const have = new Set((await DB.all()).map(r => r.id));
+        for (const r of old) if (!have.has(r.id)) await DB.put(r);
+        try { localStorage.removeItem(LSDB.k); } catch (e) { }
+      }
+    })
     .catch(() => { DB.all = LSDB.all.bind(LSDB); DB.put = LSDB.put.bind(LSDB); DB.del = LSDB.del.bind(LSDB); })
     .then(() => DB.all()).then(rs => { list = rs || []; render(); })
     .catch(err => { $app.innerHTML = '<div class="wrap"><div class="warn">Não foi possível abrir o armazenamento do navegador: ' + esc(err.message) + '</div></div>'; });
